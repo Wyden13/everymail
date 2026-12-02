@@ -275,3 +275,27 @@ test("a time between a slot and its jitter still gets that slot's run", async ()
 		Date.parse("2026-01-15T08:00:00Z") + jitterSeconds(schedule, seed) * 1000,
 	);
 });
+
+// Down from Sunday 11 January to Wednesday 14 January 2026, 10:07 UTC
+const DOWN = new Date("2026-01-11T10:07:00Z");
+const UP = new Date("2026-01-14T10:07:00Z");
+const missed: [ReturnType<typeof every>, number][] = [
+	[every(900), 900],
+	[every(3600), 3600],
+	[clock("daily", [8, 0], "America/New_York"), 86_400],
+	[clock("weekdays", [9, 0], "America/New_York"), 86_400],
+];
+
+test("after downtime a schedule runs once, then from its restart, not once per missed slot", async () => {
+	for (const [schedule, period] of missed) {
+		// Counting from the overdue job's due time would land in the past and run again at once
+		expect((await next(sql, schedule, DOWN, SEED)).getTime()).toBeLessThan(
+			UP.getTime(),
+		);
+		const run = (await next(sql, schedule, UP, SEED)).getTime();
+		expect(run).toBeGreaterThan(UP.getTime());
+		expect(run - jitterSeconds(schedule, SEED) * 1000).toBeLessThanOrEqual(
+			UP.getTime() + period * 1000,
+		);
+	}
+});

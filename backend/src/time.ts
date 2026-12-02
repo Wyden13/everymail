@@ -48,8 +48,9 @@ export function jitterSeconds(schedule: Schedule, seed: string): number {
 	return Number(Bun.hash(seed) % BigInt(range));
 }
 
-/** The first run of a schedule strictly after `after`: its slot plus the seed's jitter. It reads no clock, so
- * after downtime a caller passing Postgres `now()` gets one run, not one per missed slot. A clock time is placed
+/** The first run of a schedule strictly after `after`: its slot plus the seed's jitter. It reads no clock. After
+ * downtime the overdue job runs once, and its caller passes Postgres `now()`, never the job's own due time, so
+ * the next run is the first slot ahead, not each missed slot in turn. A clock time is placed
  * on each local day by the same zone rules as `instant`, so a day whose time a daylight saving change skips or
  * repeats still runs once. An interval under `MIN_INTERVAL_SECONDS` is refused as a bad request, so agent
  * create and update check a schedule by calling this. */

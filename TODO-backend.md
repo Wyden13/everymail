@@ -68,7 +68,8 @@ Tests sit next to the logic they cover and only cover hard, deterministic logic:
       `Schedule` (`time.proto`): every 15 minutes, every hour and custom are `interval_seconds`; daily and weekdays carry a `ClockTime` with its zone. `next` (`time.ts`) reads no clock and computes in Postgres; it is stored where its caller lands, the agent row or the schedule job's payload
 - [x] Proactive interval minimum of 900 seconds, rejected on agent create and update, with seeded jitter in the next-run function; tests of the bound and the jitter range
       `next` (`time.ts`) refuses an interval under `MIN_INTERVAL_SECONDS` with a 400, so `AgentService` create and update check a schedule by calling it; `jitterSeconds` is the seed's fixed delay
-- [ ] Missed-run policy: after downtime a schedule runs once, not once per missed slot; test in the next-run function
+- [x] Missed-run policy: after downtime a schedule runs once, not once per missed slot; test in the next-run function
+      One row per schedule, so the overdue job runs once; its caller passes Postgres `now()` to `next` (`time.ts`), never the job's due time, so the next run is the first slot ahead
 - [ ] Overlap policy: if the previous run is still going when the next is due, the next is skipped; test
 - [ ] A job with a due time can be edited or cancelled until claimed, as one conditional update on status scheduled; test that an edit after the claim fails
       Cancel deletes through the same delete-and-log statement as `settle`, so a cancelled run reaches the run log
