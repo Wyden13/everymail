@@ -76,7 +76,8 @@ Tests sit next to the logic they cover and only cover hard, deterministic logic:
       `edit` and `cancel` (`jobs.ts`) each match the user's job of one kind in a status their event moves (`edit` is scheduled only, in `TRANSITIONS`, `job.ts`). Cancel deletes through `finish`, the same delete-and-log statement as `settle`, so a cancelled run reaches the run log
 - [x] Side-effect ledger: idempotency key, status enum (pending, completed, failed) and recorded result
       `ledger` (`0008_ledger.sql`), keyed by user and key; the result is set exactly when the row is no longer pending, and no row means never attempted
-- [ ] One function runs every side effect through the ledger: pending row committed, call, completed row committed; a replayed completed key returns the recorded result without calling; ledger replay tests
+- [x] One function runs every side effect through the ledger: pending row committed, call, completed row committed; a replayed completed key returns the recorded result without calling; ledger replay tests
+      `effect` (`ledger.ts`); a call that throws leaves its row pending, and a replayed pending key is uncertain: the caller decides, never by calling again
 - [ ] Events table: user id, a per-user increasing cursor, kind, subject, cause and hop count, written only through a helper that takes the transaction of the change that caused it
       The same table drives triggers and the sync stream, so a change is recorded once
 - [ ] Logger module that writes to the system journal and accepts only an event kind, ids and durations: never mail content, prompts or tokens
