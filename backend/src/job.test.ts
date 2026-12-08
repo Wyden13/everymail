@@ -32,6 +32,7 @@ const EVENTS: Event[] = [
 	"pause",
 	"resume",
 	"repeat",
+	"edit",
 	"cancel",
 ];
 
@@ -51,6 +52,7 @@ const ALLOWED: Record<string, Target> = {
 	"pause ready": { status: "paused" },
 	"resume paused": { status: "ready" },
 	"repeat running": { status: "scheduled" },
+	"edit scheduled": { status: "scheduled" },
 	"cancel scheduled": { finished: "cancelled" },
 	"cancel ready": { finished: "cancelled" },
 	"cancel waiting_for_approval": { finished: "cancelled" },

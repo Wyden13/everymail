@@ -41,6 +41,6 @@ export const retention = (sql: SQL): Lane => ({
 	log: false,
 	run: async (job) => {
 		await sweep(sql, job.userId);
-		return { repeatInSeconds: SWEEP_SECONDS };
+		return { repeat: { inSeconds: SWEEP_SECONDS } };
 	},
 });

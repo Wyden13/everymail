@@ -37,15 +37,16 @@ function settlement(
 	outcome: Outcome,
 ): [Event, Parameters<typeof settle>[4]] {
 	if (typeof outcome === "string") return [outcome, {}];
-	if ("repeatInSeconds" in outcome)
-		return ["repeat", { dueInSeconds: outcome.repeatInSeconds }];
+	if ("repeat" in outcome) return ["repeat", { due: outcome.repeat }];
 	const event = failure(lane.retry, job.attempt, "fail");
 	return [
 		event,
 		{
 			reason: outcome.fail,
-			dueInSeconds:
-				event === "fail" ? backoffSeconds(lane.retry, job.attempt) : 0,
+			due: {
+				inSeconds:
+					event === "fail" ? backoffSeconds(lane.retry, job.attempt) : 0,
+			},
 		},
 	];
 }
