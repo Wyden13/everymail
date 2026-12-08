@@ -48,6 +48,35 @@ export function jitterSeconds(schedule: Schedule, seed: string): number {
 	return Number(Bun.hash(seed) % BigInt(range));
 }
 
+/** `next` as an expression over `after`, a timestamptz expression, so a statement can place a run at the
+ * schedule's next slot after its own `now()`. An interval under `MIN_INTERVAL_SECONDS` is refused. */
+export function slotAfter(
+	sql: SQL,
+	schedule: Schedule,
+	after: SQL.Query<unknown>,
+	seed: string,
+): SQL.Query<unknown> {
+	const { every } = schedule;
+	if (!every.case) throw new Error("unset oneof in api.v1.Schedule");
+	const jitter = sql`make_interval(secs => ${jitterSeconds(schedule, seed)})`;
+	if (every.case === "intervalSeconds") {
+		if (every.value < MIN_INTERVAL_SECONDS)
+			throw new Refused(
+				400,
+				`an interval under ${MIN_INTERVAL_SECONDS} seconds: ${every.value}`,
+			);
+		return sql`${after} + make_interval(secs => ${every.value}) + ${jitter}`;
+	}
+	const { hour, minute, zone } = every.value;
+	// Eight local days always hold the next slot, a weekday one included
+	return sql`(SELECT min(t) FROM generate_series(0, 7) AS n,
+		LATERAL (SELECT (${after} AT TIME ZONE ${zone})::date + n AS d) AS day,
+		LATERAL (SELECT make_timestamptz(extract(year FROM d)::int, extract(month FROM d)::int,
+			extract(day FROM d)::int, ${hour}, ${minute}, 0, ${zone}) + ${jitter} AS t) AS slot
+		WHERE t > ${after}
+			AND (${every.case === "daily"} OR extract(isodow FROM d) < 6))`;
+}
+
 /** The first run of a schedule strictly after `after`: its slot plus the seed's jitter. It reads no clock. After
  * downtime the overdue job runs once, and its caller passes Postgres `now()`, never the job's own due time, so
  * the next run is the first slot ahead, not each missed slot in turn. A clock time is placed
@@ -60,29 +89,5 @@ export async function next(
 	after: Date,
 	seed: string,
 ): Promise<Date> {
-	const { every } = schedule;
-	if (!every.case) throw new Error("unset oneof in api.v1.Schedule");
-	const jitter = sql`make_interval(secs => ${jitterSeconds(schedule, seed)})`;
-	if (every.case === "intervalSeconds") {
-		if (every.value < MIN_INTERVAL_SECONDS)
-			throw new Refused(
-				400,
-				`an interval under ${MIN_INTERVAL_SECONDS} seconds: ${every.value}`,
-			);
-		return one(
-			sql,
-			sql`${after}::timestamptz + make_interval(secs => ${every.value}) + ${jitter}`,
-		);
-	}
-	const { hour, minute, zone } = every.value;
-	// Eight local days always hold the next slot, a weekday one included
-	return one(
-		sql,
-		sql`(SELECT min(t) FROM generate_series(0, 7) AS n,
-			LATERAL (SELECT (${after}::timestamptz AT TIME ZONE ${zone})::date + n AS d) AS day,
-			LATERAL (SELECT make_timestamptz(extract(year FROM d)::int, extract(month FROM d)::int,
-				extract(day FROM d)::int, ${hour}, ${minute}, 0, ${zone}) + ${jitter} AS t) AS slot
-			WHERE t > ${after}::timestamptz
-				AND (${every.case === "daily"} OR extract(isodow FROM d) < 6))`,
-	);
+	return one(sql, slotAfter(sql, schedule, sql`${after}::timestamptz`, seed));
 }

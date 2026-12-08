@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
 import { ScheduledTimeSchema, ScheduleSchema } from "./gen/api/v1/time_pb";
-import { enqueue } from "./jobs";
+import { enqueue, settle } from "./jobs";
 import { Refused } from "./rpc";
 import { useJobs } from "./testdb";
 import { instant, jitterSeconds, next } from "./time";
@@ -297,5 +297,47 @@ test("after downtime a schedule runs once, then from its restart, not once per m
 		expect(run - jitterSeconds(schedule, SEED) * 1000).toBeLessThanOrEqual(
 			UP.getTime() + period * 1000,
 		);
+	}
+});
+
+test("a run that outlasts its next slots repeats once, at the first slot after it finishes", async () => {
+	for (const [schedule] of missed) {
+		// Claimed three days ago and still going, so every slot since came due during the run
+		const id = await enqueue(sql, {
+			userId: users.a,
+			kind: "test",
+			payload: new Uint8Array(),
+			due: { inSeconds: -3 * 86_400 },
+		});
+		await sql`UPDATE jobs SET status = 'running', attempt = 1, lease_until = now() + interval '1 hour'
+			WHERE id = ${id}`;
+		// One transaction, so its now() is the finish
+		await sql.begin(async (tx) => {
+			const due = { schedule, seed: SEED };
+			expect(
+				await settle(
+					tx,
+					{ log: false },
+					{ id, attempt: 1 },
+					{ status: "scheduled" },
+					{ due },
+				),
+			).toBe(true);
+			const fresh = await enqueue(tx, {
+				userId: users.a,
+				kind: "test",
+				payload: new Uint8Array(),
+				due,
+			});
+			const [{ now }] = await tx`SELECT now()`;
+			const slot = await next(tx, schedule, now, SEED);
+			expect(slot.getTime()).toBeGreaterThan(now.getTime());
+			expect(
+				await tx`SELECT id, status, due_at FROM jobs WHERE id IN (${id}, ${fresh}) ORDER BY id`,
+			).toEqual([
+				{ id, status: "scheduled", due_at: slot },
+				{ id: fresh, status: "scheduled", due_at: slot },
+			]);
+		});
 	}
 });

@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import type { SQL } from "bun";
-import type { Status } from "./job";
+import { type Event, type Status, sources } from "./job";
 import {
+	cancel,
 	claim,
 	commit,
+	edit,
 	enqueue,
 	expireLeases,
 	secondsUntilNext,
@@ -22,9 +24,9 @@ const unlogged = { log: false };
 /** Far above anything a test runs, so only the tests of the cap meet it. */
 const NO_CAP = 100;
 /** Where another writer lands, by query number: claim sends the lock, the candidate read, then the write;
- * an expiry reads the expired jobs, then settles each. */
+ * an expiry reads the expired jobs, then settles each, building its condition and due time fragments first. */
 const CLAIM_WRITE = 3;
-const EXPIRY_SETTLE = 2;
+const EXPIRY_SETTLE = 4;
 
 /** Claims with `free` slots (a number is the test lane's), the test lane's lease at `leaseSeconds`. */
 const take = (
@@ -407,7 +409,7 @@ test("a retried attempt is scheduled after its backoff", async () => {
 		logged,
 		job,
 		{ status: "scheduled" },
-		{ dueInSeconds: 3600 },
+		{ due: { inSeconds: 3600 } },
 	);
 	expect(await statusOf(id)).toBe("scheduled");
 	expect(await take(1)).toEqual([]);
@@ -422,13 +424,103 @@ test("a repeat keeps the row and its attempt count, scheduled after its interval
 		logged,
 		job,
 		{ status: "scheduled" },
-		{ dueInSeconds: 3600 },
+		{ due: { inSeconds: 3600 } },
 	);
 	expect(
 		await sql`SELECT status, attempt, due_at > now() + interval '59 minutes' AS later
 			FROM jobs WHERE id = ${id}`,
 	).toEqual([{ status: "scheduled", attempt: 1, later: true }]);
 	expect(await logOf(id)).toEqual([]);
+});
+
+const rowOf = async (id: string) =>
+	(
+		await sql`SELECT status, payload, due_at > now() + interval '59 minutes' AS later
+			FROM jobs WHERE id = ${id}`
+	)[0];
+
+/** Each live status, a running one reached by a claim, and whether an edit and a cancel apply to it. */
+test("an edit or a cancel applies only until the claim, then changes nothing", async () => {
+	const live: Status[] = [
+		"scheduled",
+		"ready",
+		"running",
+		"waiting_for_approval",
+		"waiting_for_event",
+		"paused",
+	];
+	for (const status of live) {
+		for (const event of ["edit", "cancel"] as const satisfies Event[]) {
+			await sql`DELETE FROM jobs`;
+			const id = await add({
+				payload: new Uint8Array([1]),
+				status: status === "running" ? "scheduled" : status,
+			});
+			if (status === "running") await take(1);
+			const job = { id, userId: users.a, kind: "test" };
+			const applied =
+				event === "edit"
+					? await edit(sql, job, {
+							due: { inSeconds: 3600 },
+							payload: new Uint8Array([2]),
+						})
+					: await cancel(sql, logged, job);
+			const allowed = sources(event).includes(status);
+			expect([status, event, applied]).toEqual([status, event, allowed]);
+			if (allowed) continue;
+			const row = await rowOf(id);
+			expect([status, event, row.status, [...row.payload], row.later]).toEqual([
+				status,
+				event,
+				status,
+				[1],
+				false,
+			]);
+		}
+	}
+});
+
+test("an applied edit moves the due time and replaces the payload; one left out stays", async () => {
+	const id = await add({ payload: new Uint8Array([1]) });
+	const job = { id, userId: users.a, kind: "test" };
+	expect(await edit(sql, job, { due: { inSeconds: 3600 } })).toBe(true);
+	expect([...(await rowOf(id)).payload]).toEqual([1]);
+	expect(await edit(sql, job, { payload: new Uint8Array([2]) })).toBe(true);
+	const row = await rowOf(id);
+	expect([row.status, [...row.payload], row.later]).toEqual([
+		"scheduled",
+		[2],
+		true,
+	]);
+	expect(await take(1)).toEqual([]);
+});
+
+test("an edit or a cancel names the user and kind, so another's job is left alone", async () => {
+	const id = await add();
+	for (const job of [
+		{ id, userId: users.b, kind: "test" },
+		{ id, userId: users.a, kind: "urgent" },
+	]) {
+		expect(await edit(sql, job, { due: { inSeconds: 3600 } })).toBe(false);
+		expect(await cancel(sql, logged, job)).toBe(false);
+	}
+	expect((await rowOf(id)).later).toBe(false);
+});
+
+test("a cancel deletes the job and logs the run as cancelled", async () => {
+	const id = await add({ payload: new Uint8Array([7]) });
+	expect(await cancel(sql, logged, { id, userId: users.a, kind: "test" })).toBe(
+		true,
+	);
+	expect(await statusOf(id)).toBeUndefined();
+	const [row] = await logOf(id);
+	expect(row).toMatchObject({
+		kind: "test",
+		outcome: "cancelled",
+		failure_reason: null,
+		attempt: 0,
+	});
+	expect([...row.payload]).toEqual([7]);
 });
 
 test("the next wake is the nearest due time or lease end", async () => {

@@ -1,6 +1,7 @@
 import type { SQL, TransactionSQL } from "bun";
 import {
 	type Candidate,
+	type Due,
 	type FailureReason,
 	failure,
 	type Job,
@@ -13,15 +14,19 @@ import {
 	type Target,
 	transition,
 } from "./job";
+import { slotAfter } from "./time";
 
 const SCHEDULED: Status = "scheduled";
 const RUNNING: Status = "running";
 
 const statuses = (sql: SQL, list: Status[]) => sql.array(list, "TEXT");
 
-/** When a job comes due: after a delay from Postgres `now()`, or at an instant, such as one `instant` (`time.ts`)
- * computed from a client's scheduled time. */
-export type Due = { inSeconds: number } | { at: Date };
+const dueAt = (sql: SQL, due: Due) =>
+	"inSeconds" in due
+		? sql`now() + make_interval(secs => ${due.inSeconds})`
+		: "at" in due
+			? sql`${due.at}::timestamptz`
+			: slotAfter(sql, due.schedule, sql`now()`, due.seed);
 
 /** Adds a job. Runs in the caller's transaction, which `commit` opens so the executor wakes. */
 export async function enqueue(
@@ -33,12 +38,10 @@ export async function enqueue(
 		due: Due;
 	},
 ): Promise<string> {
-	const { due } = job;
 	const [row] = await sql`
 		INSERT INTO jobs (user_id, kind, status, due_at, payload)
 		VALUES (${job.userId}, ${job.kind}::job_kind, ${SCHEDULED}::job_status,
-			${"at" in due ? sql`${due.at}::timestamptz` : sql`now() + make_interval(secs => ${due.inSeconds})`},
-			${job.payload})
+			${dueAt(sql, job.due)}, ${job.payload})
 		RETURNING id`;
 	return row.id;
 }
@@ -136,41 +139,91 @@ export async function claim(
 /** Records how a claimed attempt ended. Applies only while that attempt still holds the job,
  * so a finish arriving after its lease expired changes nothing. Returns whether it applied.
  * A finish deletes the job and, in the same statement, writes the run log row for a logged lane,
- * with the reason when it failed. */
+ * with the reason when it failed. A job that stays is due by the statement's `now()`, so a schedule's run that
+ * outlasts its next slots comes due at the first slot after it finishes and those it overlapped are skipped. */
 export async function settle(
 	sql: SQL,
 	lane: Pick<Lane, "log">,
 	job: { id: string; attempt: number },
 	target: Target,
 	{
-		dueInSeconds = 0,
+		due = { inSeconds: 0 },
 		reason,
-	}: { dueInSeconds?: number; reason?: FailureReason } = {},
+	}: { due?: Due; reason?: FailureReason } = {},
 ): Promise<boolean> {
 	const failed = "finished" in target && target.finished === "failed";
 	if (failed && !reason)
 		throw new Error(`job ${job.id} failed without a reason`);
-	const rows =
-		"finished" in target
-			? await sql`
-				WITH done AS (
-					DELETE FROM jobs
-					WHERE id = ${job.id} AND attempt = ${job.attempt} AND status = ${RUNNING}::job_status
-					RETURNING id, user_id, kind, attempt, payload
-				), logged AS (
-					INSERT INTO run_log (id, user_id, kind, outcome, failure_reason, attempt, payload)
-					SELECT id, user_id, kind, ${target.finished}::run_outcome,
-						${failed ? reason : null}::failure_reason, attempt, payload
-					FROM done WHERE ${lane.log}
-				)
-				SELECT 1 FROM done`
-			: await sql`
-				UPDATE jobs SET status = ${target.status}::job_status, lease_until = NULL,
-					due_at = now() + make_interval(secs => ${dueInSeconds})
-				WHERE id = ${job.id} AND attempt = ${job.attempt} AND status = ${RUNNING}::job_status
-				RETURNING 1`;
+	const held = sql`id = ${job.id} AND attempt = ${job.attempt} AND status = ${RUNNING}::job_status`;
+	if ("finished" in target)
+		return finish(
+			sql,
+			lane,
+			held,
+			target.finished,
+			failed ? reason : undefined,
+		);
+	const rows = await sql`
+		UPDATE jobs SET status = ${target.status}::job_status, lease_until = NULL,
+			due_at = ${dueAt(sql, due)}
+		WHERE ${held}
+		RETURNING 1`;
 	return rows.length > 0;
 }
+
+/** Deletes the job `where` matches and, in the same statement, writes the run log row for a logged lane.
+ * Returns whether a job matched. */
+async function finish(
+	sql: SQL,
+	lane: Pick<Lane, "log">,
+	where: SQL.Query<unknown>,
+	outcome: "succeeded" | "failed" | "cancelled",
+	reason: FailureReason | undefined,
+): Promise<boolean> {
+	const rows = await sql`
+		WITH done AS (
+			DELETE FROM jobs WHERE ${where}
+			RETURNING id, user_id, kind, attempt, payload
+		), logged AS (
+			INSERT INTO run_log (id, user_id, kind, outcome, failure_reason, attempt, payload)
+			SELECT id, user_id, kind, ${outcome}::run_outcome, ${reason ?? null}::failure_reason, attempt, payload
+			FROM done WHERE ${lane.log}
+		)
+		SELECT 1 FROM done`;
+	return rows.length > 0;
+}
+
+/** A user's own job of one kind, while `event` can still move it. */
+const unclaimed = (
+	sql: SQL,
+	job: { id: string; userId: string; kind: string },
+	event: "edit" | "cancel",
+) =>
+	sql`id = ${job.id} AND user_id = ${job.userId} AND kind = ${job.kind}::job_kind
+		AND status = ANY(${statuses(sql, sources(event))}::job_status[])`;
+
+/** Moves a job's due time or replaces its payload until it is claimed, in one statement, so a claim that lands
+ * first leaves it unchanged. Returns whether it applied. Goes through `commit`, so an earlier due time wakes the executor. */
+export async function edit(
+	sql: SQL,
+	job: { id: string; userId: string; kind: string },
+	change: { due?: Due; payload?: Uint8Array },
+): Promise<boolean> {
+	const rows = await sql`
+		UPDATE jobs SET due_at = ${change.due ? dueAt(sql, change.due) : sql`due_at`},
+			payload = coalesce(${change.payload ?? null}::bytea, payload)
+		WHERE ${unclaimed(sql, job, "edit")}
+		RETURNING 1`;
+	return rows.length > 0;
+}
+
+/** Cancels a job until it is claimed: deletes it and logs the run as cancelled for a logged lane.
+ * Returns whether it applied. */
+export const cancel = (
+	sql: SQL,
+	lane: Pick<Lane, "log">,
+	job: { id: string; userId: string; kind: string },
+) => finish(sql, lane, unclaimed(sql, job, "cancel"), "cancelled", undefined);
 
 /** Every running job whose lease ran out counts as a failed attempt: back to ready, or failed when none remain. */
 export async function expireLeases(sql: SQL, lanes: Lanes): Promise<void> {

@@ -70,9 +70,10 @@ Tests sit next to the logic they cover and only cover hard, deterministic logic:
       `next` (`time.ts`) refuses an interval under `MIN_INTERVAL_SECONDS` with a 400, so `AgentService` create and update check a schedule by calling it; `jitterSeconds` is the seed's fixed delay
 - [x] Missed-run policy: after downtime a schedule runs once, not once per missed slot; test in the next-run function
       One row per schedule, so the overdue job runs once; its caller passes Postgres `now()` to `next` (`time.ts`), never the job's due time, so the next run is the first slot ahead
-- [ ] Overlap policy: if the previous run is still going when the next is due, the next is skipped; test
-- [ ] A job with a due time can be edited or cancelled until claimed, as one conditional update on status scheduled; test that an edit after the claim fails
-      Cancel deletes through the same delete-and-log statement as `settle`, so a cancelled run reaches the run log
+- [x] Overlap policy: if the previous run is still going when the next is due, the next is skipped; test
+      The schedule job's attempt is the run, so a live row is never claimed again. A repeat is due at `{ schedule, seed }` (`Due`, `job.ts`), which `settle` places with `slotAfter` (`time.ts`) over its own `now()`, so the next run is the first slot after the finish
+- [x] A job with a due time can be edited or cancelled until claimed, as one conditional update on status scheduled; test that an edit after the claim fails
+      `edit` and `cancel` (`jobs.ts`) each match the user's job of one kind in a status their event moves (`edit` is scheduled only, in `TRANSITIONS`, `job.ts`). Cancel deletes through `finish`, the same delete-and-log statement as `settle`, so a cancelled run reaches the run log
 - [ ] Side-effect ledger: idempotency key, status enum (pending, completed, failed) and recorded result
 - [ ] One function runs every side effect through the ledger: pending row committed, call, completed row committed; a replayed completed key returns the recorded result without calling; ledger replay tests
 - [ ] Events table: user id, a per-user increasing cursor, kind, subject, cause and hop count, written only through a helper that takes the transaction of the change that caused it
