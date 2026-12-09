@@ -10,7 +10,7 @@ import {
 	CheckResponseSchema,
 	HealthService,
 } from "./gen/api/v1/health_pb";
-import { handleRequest } from "./http";
+import { handleRequest, type Scheme, schemeOf } from "./http";
 import {
 	type CookieChange,
 	type Page,
@@ -42,6 +42,7 @@ const handle = handleRequest(
 	new Map([publicRpc(HealthService.method.check, async () => response())]),
 	noPages,
 	nobody,
+	"https",
 );
 const post = (body: BodyInit, contentType = "application/proto") =>
 	handle(request({ "Content-Type": contentType }, body));
@@ -89,6 +90,7 @@ const handleUser = handleRequest(
 	]),
 	noPages,
 	async (token: string) => (token === "good" ? live : undefined),
+	"https",
 );
 
 test("user method without a credential is 401 and never runs", async () => {
@@ -115,7 +117,7 @@ test("bearer and cookie resolve to the same session", async () => {
 	}
 });
 
-const withCookies = (cookies: CookieChange[]) =>
+const withCookies = (scheme: Scheme, cookies: CookieChange[]) =>
 	handleRequest(
 		new Map([
 			[
@@ -128,24 +130,27 @@ const withCookies = (cookies: CookieChange[]) =>
 		]),
 		noPages,
 		nobody,
+		scheme,
 	)(request());
 
 test("a set cookie reply sets the session cookie", async () => {
-	const res = await withCookies([{ name: "session", kind: "set", token: "t" }]);
+	const res = await withCookies("https", [
+		{ name: "session", kind: "set", token: "t" },
+	]);
 	expect(res.headers.getSetCookie()).toEqual([
 		"__Host-session=t; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=34560000",
 	]);
 });
 
 test("a clear cookie reply expires the session cookie", async () => {
-	const res = await withCookies([{ name: "session", kind: "clear" }]);
+	const res = await withCookies("https", [{ name: "session", kind: "clear" }]);
 	expect(res.headers.getSetCookie()).toEqual([
 		"__Host-session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
 	]);
 });
 
 test("the sign-in cookie survives the provider's redirect and each change is its own header", async () => {
-	const res = await withCookies([
+	const res = await withCookies("https", [
 		{ name: "signIn", kind: "set", token: "c" },
 		{ name: "session", kind: "clear" },
 	]);
@@ -153,6 +158,57 @@ test("the sign-in cookie survives the provider's redirect and each change is its
 		"__Host-sign-in=c; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600",
 		"__Host-session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
 	]);
+});
+
+test("on http, local development only, cookies take the everymail- prefix and no Secure, and are read back by those names", async () => {
+	const res = await withCookies("http", [
+		{ name: "signIn", kind: "set", token: "c" },
+		{ name: "session", kind: "clear" },
+	]);
+	expect(res.headers.getSetCookie()).toEqual([
+		"everymail-sign-in=c; Path=/; HttpOnly; SameSite=Lax; Max-Age=600",
+		"everymail-session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+	]);
+	const seen: (string | undefined)[] = [];
+	await handleRequest(
+		new Map(),
+		new Map([
+			[
+				"/auth/callback",
+				async (_: URLSearchParams, cookie: ReadCookie): Promise<Page> => {
+					seen.push(cookie("signIn"), cookie("session"));
+					return { kind: "text", status: 200, text: "" };
+				},
+			],
+		]),
+		nobody,
+		"http",
+	)(
+		new Request("http://x/auth/callback", {
+			headers: { Cookie: "__Host-sign-in=no; everymail-sign-in=c; everymail-session=s" },
+		}),
+	);
+	expect(seen).toEqual(["c", "s"]);
+});
+
+test("the public origin's scheme is https, or http only on loopback", () => {
+	const rows: [origin: string, scheme: Scheme | "refused"][] = [
+		["https://mail.everyai.dev", "https"],
+		["https://localhost:5173", "https"],
+		["http://localhost:5173", "http"],
+		["http://127.0.0.1:5173", "http"],
+		["http://mail.everyai.dev", "refused"],
+		["ftp://localhost", "refused"],
+	];
+	for (const [origin, scheme] of rows) {
+		let got: Scheme | "refused";
+		try {
+			got = schemeOf(new URL(origin));
+		} catch {
+			got = "refused";
+		}
+		expect([origin, got]).toEqual([origin, scheme]);
+	}
 });
 
 test("a page reads the cookies by name", async () => {
@@ -169,6 +225,7 @@ test("a page reads the cookies by name", async () => {
 			],
 		]),
 		nobody,
+		"https",
 	)(
 		new Request("http://x/auth/callback", {
 			headers: {
@@ -190,6 +247,7 @@ test("a call a handler refuses answers with its status", async () => {
 		]),
 		noPages,
 		nobody,
+		"https",
 	)(request());
 	expect(res.status).toBe(503);
 });
@@ -203,6 +261,7 @@ test("an unset oneof inside a set message is 400 too", async () => {
 		]),
 		noPages,
 		nobody,
+		"https",
 	)(
 		new Request("http://x/api.v1.AuthService/StartSignIn", {
 			method: "POST",
@@ -228,6 +287,7 @@ test("a request with an unset oneof is 400", async () => {
 		]),
 		noPages,
 		nobody,
+		"https",
 	)(
 		new Request("http://x/api.v1.AuthService/StartSignIn", {
 			method: "POST",
@@ -248,6 +308,7 @@ const visit = (page: Page, method = "GET") =>
 		new Map(),
 		new Map([["/auth/callback", async () => page]]),
 		nobody,
+		"https",
 	)(new Request("http://x/auth/callback?code=c&state=s", { method }));
 
 test("a redirect page is a 303 that can set the cookie", async () => {

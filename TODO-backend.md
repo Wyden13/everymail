@@ -64,14 +64,21 @@ Tests sit next to the logic they cover and only cover hard, deterministic logic:
       `ScheduledTime` (`time.proto`); `instant` (`time.ts`) converts it in Postgres and refuses a nonexistent date, time or zone with a 400; `enqueue` takes `due` as a delay or an instant. No call takes one yet: Snooze and Send are the first
 - [x] Durations are integer seconds, named with a `_seconds` suffix in protobuf and columns
       `bun run durations` (in `check`) bans `_ms`, `_millis`, `_minutes`, `_hours` and `_days` names in `proto/api` and `backend/migrations`
-- [ ] Recurrence rules stored with their zone; one pure next-run function for every schedule kind (every 15 minutes, every hour, daily at a time, weekdays at a time, custom); tests across DST changes
-- [ ] Proactive interval minimum of 900 seconds, rejected on agent create and update, with seeded jitter in the next-run function; tests of the bound and the jitter range
-- [ ] Missed-run policy: after downtime a schedule runs once, not once per missed slot; test in the next-run function
+- [x] Recurrence rules stored with their zone; one pure next-run function for every schedule kind (every 15 minutes, every hour, daily at a time, weekdays at a time, custom); tests across DST changes
+      `Schedule` (`time.proto`): every 15 minutes, every hour and custom are `interval_seconds`; daily and weekdays carry a `ClockTime` with its zone. `next` (`time.ts`) reads no clock and computes in Postgres; it is stored where its caller lands, the agent row or the schedule job's payload
+- [x] Proactive interval minimum of 900 seconds, rejected on agent create and update, with seeded jitter in the next-run function; tests of the bound and the jitter range
+      `next` (`time.ts`) refuses an interval under `MIN_INTERVAL_SECONDS` with a 400, so `AgentService` create and update check a schedule by calling it; `jitterSeconds` is the seed's fixed delay
+- [x] Missed-run policy: after downtime a schedule runs once, not once per missed slot; test in the next-run function
+      One row per schedule, so the overdue job runs once; its caller passes Postgres `now()` to `next` (`time.ts`), never the job's due time, so the next run is the first slot ahead
 - [ ] Overlap policy: if the previous run is still going when the next is due, the next is skipped; test
-- [ ] A job with a due time can be edited or cancelled until claimed, as one conditional update on status scheduled; test that an edit after the claim fails
-      Cancel deletes through the same delete-and-log statement as `settle`, so a cancelled run reaches the run log
-- [ ] Side-effect ledger: idempotency key, status enum (pending, completed, failed) and recorded result
-- [ ] One function runs every side effect through the ledger: pending row committed, call, completed row committed; a replayed completed key returns the recorded result without calling; ledger replay tests
+      Partly: a repeating job is one row, and `settle` places its repeat at the schedule's first slot after the finish (`Due` `{ schedule, seed }`, `slotAfter` in `time.ts`), tested; open until the Decide task below settles whether an agent's schedule job is the run
+- [ ] Decide: whether an agent's schedule job is itself the run, or a repeating job that enqueues a run job and skips when the agent's previous run is still live. A run's id is its job's id and the run log is written when that job is deleted; a repeating job is never deleted, so as the run it would write no run log row and every run would share one id
+- [x] A job with a due time can be edited or cancelled until claimed, as one conditional update on status scheduled; test that an edit after the claim fails
+      `edit` and `cancel` (`jobs.ts`) each match the user's job of one kind in a status their event moves (`edit` is scheduled only, in `TRANSITIONS`, `job.ts`). Cancel deletes through `finish`, the same delete-and-log statement as `settle`, so a cancelled run reaches the run log
+- [x] Side-effect ledger: idempotency key, status enum (pending, completed, failed) and recorded result
+      `ledger` (`0008_ledger.sql`), keyed by user and key; the result is set exactly when the row is no longer pending, and no row means never attempted
+- [x] One function runs every side effect through the ledger: pending row committed, call, completed row committed; a replayed completed key returns the recorded result without calling; ledger replay tests
+      `effect` (`ledger.ts`); a call that throws leaves its row pending, and a replayed pending key is uncertain: the caller decides, never by calling again
 - [ ] Events table: user id, a per-user increasing cursor, kind, subject, cause and hop count, written only through a helper that takes the transaction of the change that caused it
       The same table drives triggers and the sync stream, so a change is recorded once
 - [ ] Logger module that writes to the system journal and accepts only an event kind, ids and durations: never mail content, prompts or tokens
@@ -234,7 +241,7 @@ Tests sit next to the logic they cover and only cover hard, deterministic logic:
       The agent filter is required and names one of the user's own agents, system agents included; `AgentService` rejects the trigger without it and rejects an agent naming itself; test both, and that the chain still stops at depth 3
 - [ ] Reactive trigger: approval resolved
 - [ ] Proactive trigger: the schedule job per agent, which first runs a code-only check for anything new since the agent's last run and ends without any LLM call if nothing is new; test of the check
-      The schedule is a fixed option or a custom interval in seconds; `AgentService` rejects an interval under 900, with a test
+      The schedule is a fixed option or a custom interval in seconds; `AgentService` rejects an interval under 900 by calling `next` (`time.ts`), with a test
 - [ ] An action set to Ask creates an approval item (agent, title, detail, reason such as "Send is set to Ask for new recipients") instead of acting
 - [ ] `ApprovalService` in `api.v1`: list, approve (performs the action), edit then approve, decline
 - [ ] Agent stats: handled this month, runs with no questions, waiting count, last run

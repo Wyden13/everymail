@@ -1,3 +1,5 @@
+import type { Schedule } from "./gen/api/v1/time_pb";
+
 export type Status =
 	| "scheduled"
 	| "ready"
@@ -18,6 +20,7 @@ export type Event =
 	| "pause"
 	| "resume"
 	| "repeat"
+	| "edit"
 	| "cancel";
 
 export type Target =
@@ -66,6 +69,10 @@ const TRANSITIONS: Record<Event, Partial<Record<Status, Target>>> = {
 	repeat: {
 		running: to("scheduled"),
 	},
+	/** A new due time or payload; only before the claim, so a claimed job runs as it was claimed. */
+	edit: {
+		scheduled: to("scheduled"),
+	},
 	cancel: {
 		scheduled: end("cancelled"),
 		ready: end("cancelled"),
@@ -84,11 +91,19 @@ export const sources = (event: Event) =>
 /** Why an attempt failed. The `failure_reason` enum: each value is added here and to the enum, by migration, together. */
 export type FailureReason = "timed_out" | "threw";
 
+/** When a job comes due, by Postgres `now()` as the statement that writes it runs: after a delay, at an instant
+ * such as one `instant` (`time.ts`) computed from a client's scheduled time, or at a schedule's first slot after
+ * `now()`. */
+export type Due =
+	| { inSeconds: number }
+	| { at: Date }
+	| { schedule: Schedule; seed: string };
+
 export type Outcome =
 	| Extract<Event, "succeed" | "await_approval" | "await_event">
 	| { fail: FailureReason }
-	/** Done for now: the same row runs again after this many seconds. */
-	| { repeatInSeconds: number };
+	/** Done for now: the same row runs again when this comes due, counted from the finish. */
+	| { repeat: Due };
 
 export type RetryPolicy = {
 	maxAttempts: number;

@@ -26,7 +26,7 @@ export function useSchema(name: string): SQL {
 }
 
 /** `sql` that runs `between` once, just before the `at`-th query sent through it (from 1, counting the queries
- * of its transactions), so a test puts another writer at an exact point inside the code under test. */
+ * of its transactions and the fragments built through it), so a test puts another writer at an exact point inside the code under test. */
 export function interleave(
 	sql: SQL,
 	at: number,

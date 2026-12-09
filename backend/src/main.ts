@@ -12,7 +12,7 @@ import { AuthService } from "./gen/api/v1/auth_pb";
 import { HealthService } from "./gen/api/v1/health_pb";
 import { WaitlistService } from "./gen/api/v1/waitlist_pb";
 import { check } from "./health";
-import { serve } from "./http";
+import { schemeOf, serve } from "./http";
 import { lanes, MAX_RUNNING_PER_USER } from "./lanes";
 import { migrate } from "./migrate";
 import type { OidcConfig } from "./oidc";
@@ -37,8 +37,10 @@ const sql = new SQL(requireEnv("DATABASE_URL"), {
 	connectionTimeout: 3,
 });
 
+const publicOrigin = new URL(requireEnv("PUBLIC_ORIGIN"));
+
 const oidc: OidcConfig = {
-	redirectUri: `${requireEnv("PUBLIC_ORIGIN")}/auth/callback`,
+	redirectUri: `${publicOrigin.origin}/auth/callback`,
 	// Google is required; Microsoft is offered only once its client id is set
 	clients: {
 		google: client("GOOGLE"),
@@ -67,6 +69,7 @@ const server = serve(
 	table,
 	pages,
 	(token) => resolveSession(sql, token),
+	schemeOf(publicOrigin),
 	Number(process.env.PORT ?? 8787),
 );
 console.log(`listening on ${server.url}`);
