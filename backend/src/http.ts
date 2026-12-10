@@ -1,4 +1,5 @@
 import { ATTEMPT_SECONDS } from "./auth";
+import { log } from "./log";
 import {
 	type Call,
 	type CookieChange,
@@ -167,8 +168,8 @@ export function handleRequest(
 					await page(url.searchParams, (name) => readCookie(req, scheme, name)),
 					scheme,
 				);
-			} catch (error) {
-				console.error(error);
+			} catch {
+				log("page_failed", {});
 				return status(500);
 			}
 		}
@@ -181,8 +182,8 @@ export function handleRequest(
 		let decode: Call | undefined;
 		try {
 			decode = await authorize(rpc, req, resolve, scheme);
-		} catch (error) {
-			console.error(error);
+		} catch {
+			log("rpc_failed", { stage: "authorize" });
 			return status(500);
 		}
 		if (!decode) return status(401);
@@ -200,7 +201,7 @@ export function handleRequest(
 			return new Response(reply.body.slice(), { headers });
 		} catch (error) {
 			if (error instanceof Refused) return status(error.status);
-			console.error(error);
+			log("rpc_failed", { stage: "call" });
 			return status(500);
 		}
 	};

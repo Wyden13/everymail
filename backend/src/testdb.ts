@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach } from "bun:test";
 import { SQL, type TransactionSQL } from "bun";
 import type { Lane, Status } from "./job";
 import { enqueue } from "./jobs";
+import type { Id } from "./log";
 import { migrate } from "./migrate";
 
 /** A throwaway schema, migrated before the file's tests and dropped after, so no test touches the real tables.
@@ -65,7 +66,7 @@ export const testLane: Lane = {
  * turns before each test. */
 export function useJobs(name: string) {
 	const sql = useSchema(name);
-	const users = { a: "", b: "" };
+	const users: Record<"a" | "b", Id> = { a: "0", b: "0" };
 	beforeAll(async () => {
 		// An added enum value is usable only once the transaction that added it commits
 		await sql`ALTER TYPE job_kind ADD VALUE 'test'`;
@@ -88,7 +89,7 @@ export function useJobs(name: string) {
 		payload = new Uint8Array(),
 	}: {
 		due?: number;
-		owner?: string;
+		owner?: Id;
 		kind?: string;
 		status?: Exclude<Status, "running">;
 		payload?: Uint8Array;

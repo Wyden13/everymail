@@ -14,6 +14,7 @@ import {
 	type Target,
 	transition,
 } from "./job";
+import type { Id } from "./log";
 import { slotAfter } from "./time";
 
 const SCHEDULED: Status = "scheduled";
@@ -32,12 +33,12 @@ const dueAt = (sql: SQL, due: Due) =>
 export async function enqueue(
 	sql: SQL,
 	job: {
-		userId: string;
+		userId: Id;
 		kind: string;
 		payload: Uint8Array;
 		due: Due;
 	},
-): Promise<string> {
+): Promise<Id> {
 	const [row] = await sql`
 		INSERT INTO jobs (user_id, kind, status, due_at, payload)
 		VALUES (${job.userId}, ${job.kind}::job_kind, ${SCHEDULED}::job_status,
@@ -96,8 +97,8 @@ export async function claim(
 		);
 		if (picked.length === 0) return [];
 		const rows: {
-			id: string;
-			user_id: string;
+			id: Id;
+			user_id: Id;
 			kind: string;
 			attempt: number;
 			payload: Uint8Array;
@@ -144,7 +145,7 @@ export async function claim(
 export async function settle(
 	sql: SQL,
 	lane: Pick<Lane, "log">,
-	job: { id: string; attempt: number },
+	job: { id: Id; attempt: number },
 	target: Target,
 	{
 		due = { inSeconds: 0 },
@@ -196,7 +197,7 @@ async function finish(
 /** A user's own job of one kind, while `event` can still move it. */
 const unclaimed = (
 	sql: SQL,
-	job: { id: string; userId: string; kind: string },
+	job: { id: Id; userId: Id; kind: string },
 	event: "edit" | "cancel",
 ) =>
 	sql`id = ${job.id} AND user_id = ${job.userId} AND kind = ${job.kind}::job_kind
@@ -206,7 +207,7 @@ const unclaimed = (
  * first leaves it unchanged. Returns whether it applied. Goes through `commit`, so an earlier due time wakes the executor. */
 export async function edit(
 	sql: SQL,
-	job: { id: string; userId: string; kind: string },
+	job: { id: Id; userId: Id; kind: string },
 	change: { due?: Due; payload?: Uint8Array },
 ): Promise<boolean> {
 	const rows = await sql`
@@ -222,12 +223,12 @@ export async function edit(
 export const cancel = (
 	sql: SQL,
 	lane: Pick<Lane, "log">,
-	job: { id: string; userId: string; kind: string },
+	job: { id: Id; userId: Id; kind: string },
 ) => finish(sql, lane, unclaimed(sql, job, "cancel"), "cancelled", undefined);
 
 /** Every running job whose lease ran out counts as a failed attempt: back to ready, or failed when none remain. */
 export async function expireLeases(sql: SQL, lanes: Lanes): Promise<void> {
-	const rows: { id: string; kind: string; attempt: number }[] = await sql`
+	const rows: { id: Id; kind: string; attempt: number }[] = await sql`
 		SELECT id, kind, attempt FROM jobs
 		WHERE status = ${RUNNING}::job_status AND lease_until <= now()`;
 	for (const row of rows) {

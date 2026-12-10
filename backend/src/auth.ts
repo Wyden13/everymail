@@ -13,6 +13,7 @@ import {
 	StartSignInResponseSchema,
 } from "./gen/api/v1/auth_pb";
 import { commit } from "./jobs";
+import { log } from "./log";
 import {
 	authorizeUrl,
 	type Identity,
@@ -187,13 +188,10 @@ async function settle(
 	if (code === null || query.has("error")) return "denied";
 	try {
 		const identity = await identify(attempt, code);
-		if (!identity)
-			console.error(`sign-in ${attempt.provider}: claims rejected`);
+		if (!identity) log("sign_in_rejected", { provider: attempt.provider });
 		return identity ?? "failed";
-	} catch (error) {
-		console.error(
-			`sign-in ${attempt.provider}: ${error instanceof Error ? error.message : "failed"}`,
-		);
+	} catch {
+		log("sign_in_failed", { provider: attempt.provider });
 		return "failed";
 	}
 }

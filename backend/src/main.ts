@@ -14,6 +14,7 @@ import { WaitlistService } from "./gen/api/v1/waitlist_pb";
 import { check } from "./health";
 import { schemeOf, serve } from "./http";
 import { lanes, MAX_JOBS } from "./lanes";
+import { log } from "./log";
 import { migrate } from "./migrate";
 import type { OidcConfig } from "./oidc";
 import { ensure } from "./retention";
@@ -65,11 +66,12 @@ const pages = new Map([
 	["/auth/callback", signInCallback(sql, identifyWith(oidc), executor.wake)],
 ]);
 
-const server = serve(
+const port = Number(process.env.PORT ?? 8787);
+serve(
 	table,
 	pages,
 	(token) => resolveSession(sql, token),
 	schemeOf(publicOrigin),
-	Number(process.env.PORT ?? 8787),
+	port,
 );
-console.log(`listening on ${server.url}`);
+log("listening", { port });
