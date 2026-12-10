@@ -1,4 +1,5 @@
 import { ATTEMPT_SECONDS } from "./auth";
+import { errorKind, log } from "./log";
 import {
 	type Call,
 	type CookieChange,
@@ -169,7 +170,7 @@ export function handleRequest(
 					scheme,
 				);
 			} catch (error) {
-				console.error(error);
+				log("page_failed", { error: errorKind(error) });
 				return status(500);
 			}
 		}
@@ -183,7 +184,7 @@ export function handleRequest(
 		try {
 			decode = await authorize(rpc, req, resolve, scheme);
 		} catch (error) {
-			console.error(error);
+			log("rpc_failed", { stage: "authorize", error: errorKind(error) });
 			return status(500);
 		}
 		if (!decode) return status(401);
@@ -201,7 +202,7 @@ export function handleRequest(
 			return new Response(reply.body.slice(), { headers });
 		} catch (error) {
 			if (error instanceof Refused) return status(error.status);
-			console.error(error);
+			log("rpc_failed", { stage: "call", error: errorKind(error) });
 			return status(500);
 		}
 	};

@@ -1,4 +1,5 @@
 import type { Schedule } from "./gen/api/v1/time_pb";
+import type { Id } from "./log";
 
 export type Status =
 	| "scheduled"
@@ -122,8 +123,8 @@ export const failure = (
 ): Event => (attempt >= policy.maxAttempts ? "exhaust" : retry);
 
 export type Job = {
-	id: string;
-	userId: string;
+	id: Id;
+	userId: Id;
 	kind: string;
 	attempt: number;
 	payload: Uint8Array;

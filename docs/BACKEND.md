@@ -229,7 +229,7 @@ Everything the app does with judgement is done by an agent the user can see. Not
 - The key that encrypts provider tokens and LLM keys is a file on the VM, outside Postgres, readable only by the account the Backend service runs as
 - The Google and Microsoft sign-in client ids and secrets come from the service's environment, with `PUBLIC_ORIGIN`; the Backend refuses to start without Google's or `PUBLIC_ORIGIN`. Microsoft's is optional: while its client id is unset, Microsoft is not offered and `StartSignIn` refuses it with 400. The redirect URI registered with both is `https://mail.everyai.dev/auth/callback`. In development `PUBLIC_ORIGIN` is the web app's `http://localhost:5173`, whose dev server proxies `/auth/` and the protobuf calls to the Backend so the session cookie lands on the app's origin; register `http://localhost:5173/auth/callback` with the provider
 - No backups at first. Mail can be synced again from the providers; agents, notes, rules and run logs would be lost with the VM. This is acceptable only before real users and is revisited then
-- Logs go to the system journal and carry ids, kinds and durations only: never mail content, prompts or tokens
+- Logs go to the system journal and carry ids, kinds and durations only: never mail content, prompts or tokens. They go through `log` (`log.ts`) to stdout with a priority prefix, which systemd routes to the journal. A caught error is logged as its class and, from Postgres, its SQLSTATE, never its message, which can quote data
 - A watchdog job checks queue depth, the oldest ready job and failure rates, and notifies the owner when a threshold is crossed. No external monitoring service
 
 ## Gmail access

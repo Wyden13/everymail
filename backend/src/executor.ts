@@ -12,6 +12,7 @@ import {
 	transition,
 } from "./job";
 import { claim, expireLeases, secondsUntilNext, settle } from "./jobs";
+import { errorKind, log } from "./log";
 
 /** What the rest of the Backend sees of the executor, so a separate process can replace it. */
 export type Executor = {
@@ -72,10 +73,14 @@ export function createExecutor(
 		try {
 			outcome = await Promise.race([lane.run(job, signal), aborted(signal)]);
 		} catch (error) {
-			console.error(
-				`job ${job.id} ${job.kind}: attempt ${job.attempt} failed: ${error instanceof Error ? error.message : "thrown"}`,
-			);
-			outcome = { fail: signal.aborted ? "timed_out" : "threw" };
+			const reason = signal.aborted ? "timed_out" : "threw";
+			log("job_attempt_failed", {
+				job: job.id,
+				attempt: job.attempt,
+				reason,
+				error: errorKind(error),
+			});
+			outcome = { fail: reason };
 		}
 		count(job.kind, -1);
 		const [event, options] = settlement(lane, job, outcome);
@@ -95,7 +100,9 @@ export function createExecutor(
 		);
 		for (const job of claimed)
 			run(laneOf(lanes, job.kind), job)
-				.catch((error) => console.error(`job ${job.id}: not recorded`, error))
+				.catch((error) =>
+					log("job_not_recorded", { job: job.id, error: errorKind(error) }),
+				)
 				.finally(wake);
 		const seconds = await secondsUntilNext(
 			sql,
@@ -118,7 +125,9 @@ export function createExecutor(
 		}
 		pass = "busy";
 		once()
-			.catch((error) => console.error("executor pass failed", error))
+			.catch((error) =>
+				log("executor_pass_failed", { error: errorKind(error) }),
+			)
 			.finally(() => {
 				if (pass === "stopped") return;
 				const again = pass === "busy, then again";

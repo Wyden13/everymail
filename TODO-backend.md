@@ -80,8 +80,8 @@ Tests sit next to the logic they cover and only cover hard, deterministic logic:
       `effect` (`ledger.ts`); a call that throws leaves its row pending, and a replayed pending key is uncertain: the caller decides, never by calling again
 - [x] Events table: user id, a per-user increasing cursor, kind, subject, cause and hop count, written only through a helper that takes the transaction of the change that caused it
       The same table drives triggers and the sync stream, so a change is recorded once. `events` (`0009_events.sql`) and `record` (`events.ts`), which takes a `TransactionSQL` so the pool does not type-check. The cursor is `users.event_cursor`, bumped under the users row lock, so a user's cursors commit in order with no gaps. The cause is the agent run that made the change, unset for the user or a provider; hop is the run's starting hop plus one. `created_at` is there for the 30 day retention, a task under sync
-- [ ] Logger module that writes to the system journal and accepts only an event kind, ids and durations: never mail content, prompts or tokens
-      A type-level test that a free-text payload does not compile, and a CI lint that bans `console` outside the module
+- [x] Logger module that writes to the system journal and accepts only an event kind, ids and durations: never mail content, prompts or tokens
+      `log` (`log.ts`): each entry kind declares its fields in `Fields`, each an `Id` (digits only, `` `${bigint}` ``), a number or a closed enum, so no string fits; errors are logged by kind, never by message: `errorKind` gives the error's class and, from Postgres, its SQLSTATE. `log.test.ts` holds the type test, and `bun run logs` bans `console` and stdout outside the module
 
 ## First account connected and mail synced read-only
 

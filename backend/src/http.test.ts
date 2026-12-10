@@ -185,7 +185,9 @@ test("on http, local development only, cookies take the everymail- prefix and no
 		"http",
 	)(
 		new Request("http://x/auth/callback", {
-			headers: { Cookie: "__Host-sign-in=no; everymail-sign-in=c; everymail-session=s" },
+			headers: {
+				Cookie: "__Host-sign-in=no; everymail-sign-in=c; everymail-session=s",
+			},
 		}),
 	);
 	expect(seen).toEqual(["c", "s"]);
