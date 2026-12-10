@@ -62,6 +62,7 @@ Everything the Backend does on its own is a job: fetching mail, sending mail, sn
 - A proactive wakeup has a minimum interval of 900 seconds (15 minutes); a shorter one is refused. Jitter is a fixed delay per agent, seeded by its id, added after each slot and never before: 10% of the interval, a clock time counting as a day, at most 300 seconds
 - After downtime a missed schedule runs once, not once per missed slot: the overdue job runs, and its next run counts from Postgres `now()`, not from its own due time
 - A repeating job placed by a schedule comes due at the first slot after its run finishes, by the `now()` of the statement that records the finish, so slots that pass while it is live are skipped
+- An agent's schedule is such a repeating job, and it is not the run. At each slot it enqueues a run job, so a scheduled run and a triggered run are the same thing, each with its own id and run log row. If the agent's previous run job is still live when the slot comes, it enqueues nothing
 - A scheduled send, undo send (a 10 second delay on "send now") and snooze are the same thing: a job with a due time that can be edited or cancelled until it is claimed
 
 ## Side effects
