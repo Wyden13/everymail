@@ -79,6 +79,7 @@ Everything the Backend does on its own is a job: fetching mail, sending mail, sn
 - Reactive triggers: new mail arrived, mail sorted into a category or moved to a folder, mail flagged, label or star added, another agent finished, approval resolved, calendar event approaching, file changed
 - Trigger filters (sender, account, folder, agent) are evaluated in code before any LLM call. A proactive wakeup first runs a code-only check for anything new, so an idle wakeup costs no tokens
 - Each event carries its cause and a hop count. A chain of agents waking agents stops at depth 3. An agent's actions may wake other agents, never itself
+- Each user's events take a cursor from a counter on the user, bumped under the user's row lock, so a user's cursors commit in order with no gaps and a reader never skips one. The cause is the agent run that made the change, or none for the user or a provider
 - A burst of mail creates one run per mail, with one run at a time per agent
 - New mail is detected by provider push where offered (Gmail watch, Microsoft Graph subscriptions) and by polling jobs otherwise. No held IMAP IDLE connections. Polled accounts are checked every 60 seconds. Target: under 60 seconds from arrival to wakeup with push, under 120 with polling
 - Provider webhooks arrive as JSON, the allowed exception to protobuf only. A webhook handler does nothing but enqueue a fetch job
